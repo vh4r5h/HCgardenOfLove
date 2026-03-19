@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>L'Éternel Jardin</title>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:italic,wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root { --gold: #d4af37; --rose: #ff6b6b; --wine: #1a0505; --bg: #050505; }
+        
+        * { box-sizing: border-box; }
+        body { 
+            margin: 0; 
+            background: var(--bg); 
+            color: #f0f0f0; 
+            font-family: 'Playfair Display', serif; 
+            height: 100vh; 
+            overflow: hidden; 
+            display: flex; 
+            align-items: center; 
+            justify-content: center; 
+            transition: filter 2s ease;
+        }
+
+        /* Login Screen */
+        #auth { text-align: center; transition: 1.5s cubic-bezier(0.4, 0, 0.2, 1); z-index: 10; }
+        input { 
+            background: none; 
+            border: none; 
+            border-bottom: 1px solid #333; 
+            color: white; 
+            font-size: 2.5rem; 
+            text-align: center; 
+            outline: none; 
+            letter-spacing: 8px; 
+            width: 280px; 
+            transition: 0.5s; 
+        }
+        input:focus { border-bottom: 1px solid var(--gold); }
+
+        /* Main Dashboard */
+        #main-ui { display: none; flex-direction: column; align-items: center; width: 100%; animation: fadeIn 2s; }
+        #streak-num { 
+            font-size: 8rem; 
+            font-weight: 700; 
+            margin: 0; 
+            color: var(--gold); 
+            text-shadow: 0 0 40px rgba(212, 175, 55, 0.2); 
+        }
+        #timer { font-family: monospace; opacity: 0.4; letter-spacing: 3px; margin-top: 20px; font-size: 1rem; }
+
+        /* Status Dots */
+        .status-dots { display: flex; gap: 40px; margin-top: 50px; }
+        .dot { width: 14px; height: 14px; border-radius: 50%; background: #222; position: relative; transition: 0.5s; }
+        .dot::after { 
+            content: attr(data-label); 
+            position: absolute; 
+            top: 25px; 
+            left: 50%; 
+            transform: translateX(-50%); 
+            font-size: 0.7rem; 
+            letter-spacing: 2px; 
+            opacity: 0.3; 
+        }
+        .dot.active { background: var(--rose); box-shadow: 0 0 20px var(--rose); }
+
+        /* Milestone Overlay */
+        .milestone-overlay { 
+            position: fixed; 
+            top: 0; 
+            left: 0; 
+            width: 100%; 
+            height: 100%; 
+            background: radial-gradient(circle, var(--wine) 0%, #000 100%); 
+            display: none; 
+            flex-direction: column;
+            align-items: center; 
+            justify-content: center; 
+            z-index: 1000; 
+            text-align: center; 
+        }
+        .milestone-text { font-size: 2.5rem; font-style: italic; color: var(--gold); margin-bottom: 40px; line-height: 1.6; padding: 0 20px; }
+        
+        button { 
+            background: none; 
+            border: 1px solid var(--gold); 
+            color: var(--gold); 
+            padding: 15px 40px; 
+            cursor: pointer; 
+            font-family: serif; 
+            font-style: italic; 
+            font-size: 1.1rem;
+            transition: 0.3s;
+        }
+        button:hover { background: var(--gold); color: black; }
+
+        /* Animations */
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        .dying { animation: shake 0.3s infinite; filter: grayscale(100%) brightness(0.5); }
+        @keyframes shake { 0% { transform: translate(0,0); } 25% { transform: translate(1px, -1px); } 50% { transform: translate(-1px, 1px); } 100% { transform: translate(0,0); } }
+    </style>
+</head>
+<body>
+
+<div id="auth">
+    <p style="letter-spacing: 5px; opacity: 0.3; margin-bottom: 20px;">KEY OF OUR ETERNITY</p>
+    <input type="password" id="passkey" autofocus autocomplete="off">
+</div>
+
+<div id="main-ui">
+    <p style="letter-spacing: 12px; opacity: 0.3;">SURVIVAL STREAK</p>
+    <h1 id="streak-num">0</h1>
+    <div id="timer">SYNCHRONIZING...</div>
+    
+    <div class="status-dots">
+        <div id="dot-harsh" class="dot" data-label="HARSH"></div>
+        <div id="dot-chiara" class="dot" data-label="CHIARA"></div>
+    </div>
+</div>
+
+<div id="milestone" class="milestone-overlay">
+    <div class="milestone-text" id="milestone-msg"></div>
+    <button onclick="closeMilestone()">Continuer l'aventure</button>
+</div>
+
+<script>
+    // --- YOUR SPECIFIC FIREBASE CONFIGURATION ---
+    const firebaseConfig = {
+        apiKey: "REPLACE_WITH_YOUR_API_KEY", 
+        authDomain: "eternal-garden-a62ed.firebaseapp.com",
+        databaseURL: "https://eternal-garden-a62ed-default-rtdb.firebaseio.com",
+        projectId: "eternal-garden-a62ed",
+        storageBucket: "eternal-garden-a62ed.appspot.com",
+        messagingSenderId: "800260332852",
+        appId: "REPLACE_WITH_YOUR_APP_ID"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    const KEYS = {"HC1901": "harsh", "CH1901": "chiara"};
+    let me = "";
+
+    // Auth Logic
+    document.getElementById('passkey').addEventListener('input', (e) => {
+        const val = e.target.value.toUpperCase();
+        if(KEYS[val]) {
+            me = KEYS[val];
+            document.getElementById('auth').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('auth').style.display = 'none';
+                document.getElementById('main-ui').style.display = 'flex';
+                handleCheckIn(me);
+            }, 1000);
+        }
+    });
+
+    function handleCheckIn(user) {
+        // Mark current user as watered
+        db.ref(`garden/${user}Status`).set(true);
+        
+        db.ref('garden').once('value', (snap) => {
+            const data = snap.val();
+            
+            // Check for Mutual Watering Success
+            if(data.harshStatus && data.chiaraStatus) {
+                const newStreak = (data.streak || 0) + 1;
+                
+                // Update Firebase: Increment Streak and Reset both statuses for next cycle
+                db.ref('garden').update({
+                    streak: newStreak,
+                    harshStatus: false,
+                    chiaraStatus: false,
+                    lastReset: Date.now()
+                });
+
+                // Show Milestone if multiple of 7
+                if(newStreak % 7 === 0) {
+                    setTimeout(() => showMilestone(newStreak), 1200);
+                }
+            } 
+            // If Chiara logs in and the streak is already at a milestone (from a previous check-in)
+            else if (user === "chiara" && data.streak % 7 === 0 && data.streak > 0) {
+                showMilestone(data.streak);
+            }
+        });
+    }
+
+    function showMilestone(day) {
+        document.getElementById('milestone-msg').innerHTML = `Je t'aime Chiara,<br>we survived ${day} days.`;
+        document.getElementById('milestone').style.display = 'flex';
+    }
+
+    function closeMilestone() {
+        document.getElementById('milestone').style.display = 'none';
+    }
+
+    // Real-time Dashboard Sync
+    setInterval(() => {
+        db.ref('garden').on('value', (snap) => {
+            const data = snap.val();
+            if(!data) return;
+
+            const now = Date.now();
+            const lastReset = data.lastReset || now;
+            const diff = now - lastReset;
+            const hoursLeft = 24 - (diff / 3600000);
+
+            // Update UI Numbers
+            document.getElementById('streak-num').innerText = data.streak;
+            
+            // Update Visual Dots
+            document.getElementById('dot-harsh').className = data.harshStatus ? 'dot active' : 'dot';
+            document.getElementById('dot-chiara').className = data.chiaraStatus ? 'dot active' : 'dot';
+
+            // Handle Garden Life/Death
+            const timerEl = document.getElementById('timer');
+            if (hoursLeft <= 0) {
+                timerEl.innerText = "THE GARDEN HAS PERISHED";
+                timerEl.style.color = "red";
+                db.ref('garden/streak').set(0);
+                document.body.classList.add('dying');
+            } else {
+                const h = Math.floor(hoursLeft);
+                const m = Math.floor((hoursLeft % 1) * 60);
+                timerEl.innerText = `TIME REMAINING: ${h}H ${m}M`;
+                
+                // Gradual grayscale decay in last 3 hours
+                if (hoursLeft < 3) {
+                    const decay = ((3 - hoursLeft) / 3) * 100;
+                    document.body.style.filter = `grayscale(${decay}%)`;
+                } else {
+                    document.body.style.filter = "grayscale(0%)";
+                }
+            }
+        });
+    }, 1000);
+</script>
+</body>
+</html>
